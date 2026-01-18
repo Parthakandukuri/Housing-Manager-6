@@ -1,0 +1,7 @@
+{
+  "name": "Prod of Housing Manager 6",
+  "description": "updated layer issues, payment gaps and data hydration issues",
+  "requestFramePermissions": [
+    "camera"
+  ]
+}

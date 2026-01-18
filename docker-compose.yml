@@ -1,0 +1,99 @@
+
+version: '3.8'
+
+services:
+  # 1. The React Frontend (UI)
+  frontend:
+    build: 
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "80:80"
+    restart: always
+    environment:
+      - VITE_API_BASE_URL=/api
+    depends_on:
+      - backend
+
+  # 2. The Node.js Backend (API)
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile.backend
+    ports:
+      - "3000:3000"
+    restart: always
+    environment:
+      - DB_HOST=postgres
+      - POSTGRES_USER=${POSTGRES_USER:-admin}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-secure_password}
+      - POSTGRES_DB=${POSTGRES_DB:-housing_db}
+      - API_KEY=${API_KEY}
+      - TZ=Asia/Kolkata
+    volumes:
+      - ./uploads:/app/uploads
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  # 3. The PostgreSQL Database
+  postgres:
+    image: postgres:15
+    restart: always
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-admin}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-secure_password}
+      POSTGRES_DB: ${POSTGRES_DB:-housing_db}
+      TZ: Asia/Kolkata
+    ports:
+      - "5432:5432" 
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-admin} -d ${POSTGRES_DB:-housing_db}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  # 4. Enterprise Backup Sidecar (Production Robustness)
+  backup:
+    image: postgres:15-alpine
+    restart: always
+    environment:
+      PGHOST: postgres
+      PGUSER: ${POSTGRES_USER:-admin}
+      PGPASSWORD: ${POSTGRES_PASSWORD:-secure_password}
+      PGDB: ${POSTGRES_DB:-housing_db}
+      TZ: Asia/Kolkata
+    volumes:
+      - ./backups:/backups
+    # Explicitly use -h to force TCP connection, avoiding socket errors
+    command: >
+      sh -c '
+      echo "Enterprise Backup Service Started...";
+      sleep 15;
+      while true; do
+        DATE=$$(date +%Y-%m-%d_%H-%M-%S);
+        echo "[Backup] Starting backup job for $$DATE...";
+        
+        # Force TCP connection via host flag
+        pg_dump -h $$PGHOST -U $$PGUSER -d $$PGDB > /backups/backup_$$DATE.sql;
+        
+        if [ $? -eq 0 ]; then
+          echo "[Backup] Success: backup_$$DATE.sql created.";
+          # Retention: Keep last 7 files
+          ls -dt /backups/*.sql | tail -n +8 | xargs -r rm --;
+        else
+          echo "[Backup] Failed! Checking connection to $$PGHOST...";
+        fi
+        
+        echo "[Backup] Sleeping for 24 hours...";
+        sleep 86400;
+      done
+      '
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  pgdata:
